@@ -1,0 +1,1 @@
+{"dependencies":{"puppeteer":"^24.0.0","three":"0.188.0"},"description":"CaseFile India | Dev — Three.js frame renders on GitHub Actions free runners","name":"casefile-render","private":true,"scripts":{"render":"node render.mjs"},"type":"module","version":"1.0.0"}

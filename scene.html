@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;padding:0;background:#050914;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">
+{"imports":{
+  "three":"../../node_modules/three/build/three.module.js",
+  "three/addons/":"../../node_modules/three/examples/jsm/"
+}}
+</script></head>
+<body><canvas id="c"></canvas>
+<script type="module">
+import { THREE, makeRng, setupRenderer, setupEnvironment, makeTex, skyDome, addGlow, cameraAt }
+  from '../../lib/lib3d.js';
+
+// Test scene: rotating globe + golden orbit rings (24 Ghante Duniya hook style).
+// Proves the GitHub Actions render pipeline end to end.
+const rng = makeRng(20261224);
+const canvas = document.getElementById('c');
+const renderer = setupRenderer(canvas, 810, 1440, 1.05);
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x050914, 0.008);
+setupEnvironment(renderer, scene, 0.25);
+const camera = new THREE.PerspectiveCamera(42, 810 / 1440, 0.1, 500);
+
+scene.add(skyDome({ horizon: '#1c2c47', mid: '#0c1526', zenith: '#04070f',
+  glowColor: '#EBB23C', glowDir: new THREE.Vector3(-0.6, 0.35, -1) }));
+
+// stars
+{
+  const n = 500, pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const a = rng() * Math.PI * 2, e = 0.15 + rng() * 1.2, r = 260;
+    pos[i * 3] = Math.cos(a) * Math.cos(e) * r;
+    pos[i * 3 + 1] = Math.sin(e) * r - 20;
+    pos[i * 3 + 2] = Math.sin(a) * Math.cos(e) * r;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({
+    color: 0xcfe0f2, size: 1.4, sizeAttenuation: false, transparent: true,
+    opacity: 0.55, fog: false, depthWrite: false })));
+}
+
+// lights: warm key + teal rim + hemisphere
+scene.add(new THREE.HemisphereLight(0x35507a, 0x14100c, 0.5));
+const key = new THREE.DirectionalLight(0xffd9a0, 2.2);
+key.position.set(-18, 22, 14); key.castShadow = true;
+key.shadow.mapSize.set(1024, 1024);
+scene.add(key, key.target);
+const rim = new THREE.PointLight(0x2ec4b6, 120, 90, 1.8);
+rim.position.set(16, 6, -14); scene.add(rim);
+
+// globe with procedural continent-ish texture
+const globeTex = makeTex(1024, 512, (ctx, w, h) => {
+  ctx.fillStyle = '#0d2b4a'; ctx.fillRect(0, 0, w, h);
+  const cols = ['#1d6f5f', '#2a8a6a', '#c9a24d', '#1d6f5f', '#3a9a7a'];
+  for (let i = 0; i < 90; i++) {
+    ctx.fillStyle = cols[i % cols.length];
+    const x = rng() * w, y = h * 0.18 + rng() * h * 0.64, r = 14 + rng() * 52;
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2, rr = r * (0.55 + rng() * 0.7);
+      const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr * 0.7;
+      k ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+  // city lights
+  ctx.fillStyle = '#ffd98a';
+  for (let i = 0; i < 900; i++) {
+    ctx.globalAlpha = 0.25 + rng() * 0.75;
+    ctx.fillRect(rng() * w, h * 0.2 + rng() * h * 0.6, 1.6, 1.6);
+  }
+  ctx.globalAlpha = 1;
+});
+const globe = new THREE.Mesh(
+  new THREE.SphereGeometry(6, 64, 48),
+  new THREE.MeshStandardMaterial({ map: globeTex, roughness: 0.55, metalness: 0.08 }));
+globe.castShadow = true;
+const globeGroup = new THREE.Group();
+globeGroup.add(globe);
+globeGroup.position.y = 1.2;
+scene.add(globeGroup);
+
+// atmosphere shell
+const atmo = new THREE.Mesh(
+  new THREE.SphereGeometry(6.35, 48, 36),
+  new THREE.MeshBasicMaterial({ color: 0x3a9ad9, transparent: true, opacity: 0.10,
+    side: THREE.BackSide, depthWrite: false }));
+atmo.position.copy(globeGroup.position);
+scene.add(atmo);
+
+// orbit rings + satellites
+const rings = [];
+[[8.6, 0xEBB23C, 0.42], [9.8, 0x2ec4b6, -0.3], [11.0, 0xE53935, 0.18]].forEach(([r, col, tilt], idx) => {
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(r, 0.045, 10, 140),
+    new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.9,
+      roughness: 0.35, metalness: 0.4 }));
+  ring.rotation.x = Math.PI / 2 + tilt;
+  ring.position.copy(globeGroup.position);
+  scene.add(ring); rings.push(ring);
+  const sat = new THREE.Mesh(new THREE.SphereGeometry(0.28, 20, 16),
+    new THREE.MeshStandardMaterial({ color: 0xf2f2f2, emissive: col, emissiveIntensity: 0.7,
+      roughness: 0.3, metalness: 0.6 }));
+  sat.userData = { r, tilt, speed: 0.55 + idx * 0.22, phase: idx * 2.1 };
+  scene.add(sat); rings.push(sat);
+});
+addGlow(scene, new THREE.Vector3(-16, 12, -30), 30, 0xEBB23C, 0.35);
+
+// ground disc with soft shadow catcher
+const ground = new THREE.Mesh(new THREE.CircleGeometry(16, 48),
+  new THREE.MeshStandardMaterial({ color: 0x0a1626, roughness: 0.9, metalness: 0.05 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = -6.4;
+ground.receiveShadow = true;
+scene.add(ground);
+
+window.renderFrame = function (t) {
+  globe.rotation.y = t * 0.35;
+  globeGroup.position.y = 1.2 + Math.sin(t * 0.8) * 0.25;
+  atmo.position.y = globeGroup.position.y;
+  rings.forEach((o) => {
+    if (o.userData.r) {
+      const { r, tilt, speed, phase } = o.userData;
+      const a = phase + t * speed;
+      o.position.set(Math.cos(a) * r,
+        globeGroup.position.y + Math.sin(a) * r * Math.sin(tilt) * 0.55,
+        Math.sin(a) * r * Math.cos(tilt));
+    } else {
+      o.position.y = globeGroup.position.y;
+      o.rotation.z = t * 0.06;
+    }
+  });
+  cameraAt(camera, t,
+    new THREE.Vector3(-9, 6.5, 40), new THREE.Vector3(8.5, 3.6, 36),
+    new THREE.Vector3(0, 1.4, 0), new THREE.Vector3(0, 1.0, 0), 8, 0.03);
+  renderer.render(scene, camera);
+};
+window.renderFrame(0);
+window.__ready = true;
+</script></body></html>
